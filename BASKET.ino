@@ -7,24 +7,32 @@ HardwareSerial mp3Serial(2);
 DFRobotDFPlayerMini player;
 bool playerReady = false;
 constexpr uint8_t BUTTON_PIN = 27; // Normally open button between GPIO27 and GND.
+constexpr uint8_t SHOCK_PIN = 26; // SW-18010P module: OUT -> GPIO26, VCC -> 3.3V, GND -> GND.
 constexpr unsigned long DEBOUNCE_MS = 40;
+constexpr unsigned long SHOCK_QUIET_MS = 100;
 int lastButtonReading = HIGH;
 int stableButtonState = HIGH;
 unsigned long buttonChangedAt = 0;
-uint16_t trackCount = 0; // Total reported by DFPlayer; keep all tracks in /mp3.
+volatile bool shockPending = false;
+volatile uint32_t shockPulseCount = 0;
+portMUX_TYPE shockMux = portMUX_INITIALIZER_UNLOCKED;
+bool shockArmed = true;
+unsigned long lastShockAt = 0;
+
+void ARDUINO_ISR_ATTR onShock() {
+  portENTER_CRITICAL_ISR(&shockMux);
+  shockPending = true;
+  ++shockPulseCount;
+  portEXIT_CRITICAL_ISR(&shockMux);
+}
+constexpr uint16_t trackCount = 5; // Actual numbered audio tracks; whole-card count is unreliable.
 uint16_t nextTrack = 1;
-uint16_t lastRequestedTrack = 0;
 
 void playSound() {
   if (!playerReady) {
     Serial.println("Cannot play: DFPlayer initialization failed.");
     return;
   }
-  if (trackCount == 0) {
-    Serial.println("Cannot play: no track count available. Check SD card and reset.");
-    return;
-  }
-  lastRequestedTrack = nextTrack;
   player.playMp3Folder(nextTrack);
   Serial.printf("Requested /mp3/%04u.mp3.\n", static_cast<unsigned int>(nextTrack));
   nextTrack = (nextTrack % trackCount) + 1;
@@ -34,6 +42,7 @@ void playSound() {
 
 void setup() {
   pinMode(BUTTON_PIN, INPUT_PULLUP);
+  pinMode(SHOCK_PIN, INPUT_PULLUP);
   Serial.begin(115200);
   delay(2000);
   Serial.println("ESP32 started. Initializing DFPlayer on RX=16, TX=17...");
@@ -61,14 +70,13 @@ void setup() {
     }
     delay(500);
   }
-  if (detectedCount > 0 && detectedCount <= 9999) {
-    trackCount = static_cast<uint16_t>(detectedCount);
-    Serial.printf("SD card: %u files detected.\n", static_cast<unsigned int>(trackCount));
-    Serial.println("Keep tracks in /mp3, numbered consecutively from 0001.mp3.");
-    Serial.println("Ready. Press the GPIO27 button or send p for the next track.");
-  } else {
-    Serial.printf("SD file count unavailable or unsupported (response: %d). Check card and reset.\n", detectedCount);
-  }
+  Serial.printf("DFPlayer reports %d SD files (diagnostic only).\n", detectedCount);
+  Serial.printf("Playback cycle: %u tracks, 1 through 5, then back to 1.\n",
+                static_cast<unsigned int>(trackCount));
+  Serial.println("Use /mp3/0001.mp3 through /mp3/0005.mp3.");
+  Serial.println("Ready. Press GPIO27, tap the SW-18010P on GPIO26, or send p for the next track.");
+  // Catch short contact closures even while serial commands are running.
+  attachInterrupt(digitalPinToInterrupt(SHOCK_PIN), onShock, FALLING);
 }
 
 void loop() {
@@ -85,6 +93,23 @@ void loop() {
     }
   }
 
+  portENTER_CRITICAL(&shockMux);
+  const bool shockDetected = shockPending;
+  shockPending = false;
+  portEXIT_CRITICAL(&shockMux);
+  if (shockDetected) {
+    lastShockAt = now;
+    if (shockArmed) {
+      shockArmed = false;
+      Serial.println("SW-18010P: shock detected.");
+      playSound();
+    }
+  } else if (!shockArmed && now - lastShockAt >= SHOCK_QUIET_MS &&
+             digitalRead(SHOCK_PIN) == HIGH) {
+    // Require a quiet interval before accepting another impact.
+    shockArmed = true;
+  }
+
   if (playerReady && Serial.available()) {
     if (Serial.read() == 'p') {
       playSound();
@@ -96,18 +121,7 @@ void loop() {
     const int value = player.read();
     Serial.printf("DFPlayer event: type=%u, value=%d\n", type, value);
     if (type == DFPlayerError) {
-      if ((value == FileIndexOut || value == FileMismatch) && lastRequestedTrack > 1) {
-        // The whole-card count can exceed the numbered tracks in /mp3.
-        // With consecutive filenames, the missing number marks the end.
-        trackCount = lastRequestedTrack - 1;
-        Serial.printf("Track %u unavailable; cycling %u tracks and returning to track 1.\n",
-                      static_cast<unsigned int>(lastRequestedTrack),
-                      static_cast<unsigned int>(trackCount));
-        nextTrack = 1;
-        playSound();
-      } else {
-        Serial.println("DFPlayer error: check SD card and consecutive filenames in /mp3.");
-      }
+      Serial.println("DFPlayer error: check /mp3/0001.mp3 through /mp3/0005.mp3. Cycle remains 5 tracks.");
     } else if (type == DFPlayerPlayFinished) {
       Serial.println("Playback finished. Press the button or send p for the next track.");
     }
@@ -116,6 +130,12 @@ void loop() {
   static unsigned long lastStatus = 0;
   if (millis() - lastStatus >= 5000) {
     lastStatus = millis();
+    portENTER_CRITICAL(&shockMux);
+    const uint32_t pulses = shockPulseCount;
+    portEXIT_CRITICAL(&shockMux);
+    Serial.printf("Shock input: %lu raw pulses; GPIO26=%d; armed=%s.\n",
+                  static_cast<unsigned long>(pulses), digitalRead(SHOCK_PIN),
+                  shockArmed ? "yes" : "no");
     Serial.println(playerReady ? "ESP32 running; DFPlayer initialized."
                                : "ESP32 running; DFPlayer initialization failed. Reset to retry.");
   }
