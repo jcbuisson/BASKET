@@ -7,9 +7,10 @@ HardwareSerial mp3Serial(2);
 DFRobotDFPlayerMini player;
 bool playerReady = false;
 constexpr uint8_t BUTTON_PIN = 27; // Normally open button between GPIO27 and GND.
-constexpr uint8_t SHOCK_PIN = 26; // SW-18010P module: OUT -> GPIO26, VCC -> 3.3V, GND -> GND.
+constexpr uint8_t SHOCK_PIN = 26; // Bare SW-520D: one terminal -> GPIO26, the other -> GND.
 constexpr unsigned long DEBOUNCE_MS = 40;
-constexpr unsigned long SHOCK_QUIET_MS = 100;
+constexpr unsigned long SHOCK_QUIET_MS = 150; // Let the balls settle before rearming.
+constexpr unsigned long SHOCK_MIN_INTERVAL_MS = 300; // Ignore late rebounds from the same impact.
 int lastButtonReading = HIGH;
 int stableButtonState = HIGH;
 unsigned long buttonChangedAt = 0;
@@ -18,6 +19,7 @@ volatile uint32_t shockPulseCount = 0;
 portMUX_TYPE shockMux = portMUX_INITIALIZER_UNLOCKED;
 bool shockArmed = true;
 unsigned long lastShockAt = 0;
+unsigned long lastAcceptedShockAt = 0;
 
 void ARDUINO_ISR_ATTR onShock() {
   portENTER_CRITICAL_ISR(&shockMux);
@@ -74,9 +76,9 @@ void setup() {
   Serial.printf("Playback cycle: %u tracks, 1 through 5, then back to 1.\n",
                 static_cast<unsigned int>(trackCount));
   Serial.println("Use /mp3/0001.mp3 through /mp3/0005.mp3.");
-  Serial.println("Ready. Press GPIO27, tap the SW-18010P on GPIO26, or send p for the next track.");
-  // Catch short contact closures even while serial commands are running.
-  attachInterrupt(digitalPinToInterrupt(SHOCK_PIN), onShock, FALLING);
+  Serial.println("Ready. Press GPIO27, move the SW-520D on GPIO26, or send p for the next track.");
+  // Catch opening and closing: either resting orientation is supported.
+  attachInterrupt(digitalPinToInterrupt(SHOCK_PIN), onShock, CHANGE);
 }
 
 void loop() {
@@ -101,12 +103,13 @@ void loop() {
     lastShockAt = now;
     if (shockArmed) {
       shockArmed = false;
-      Serial.println("SW-18010P: shock detected.");
+      lastAcceptedShockAt = now;
+      Serial.println("SW-520D: shock detected.");
       playSound();
     }
   } else if (!shockArmed && now - lastShockAt >= SHOCK_QUIET_MS &&
-             digitalRead(SHOCK_PIN) == HIGH) {
-    // Require a quiet interval before accepting another impact.
+             now - lastAcceptedShockAt >= SHOCK_MIN_INTERVAL_MS) {
+    // Group contact bounce, then rearm regardless of the resting pin level.
     shockArmed = true;
   }
 
