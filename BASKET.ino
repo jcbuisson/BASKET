@@ -38,7 +38,7 @@ void playSound() {
   player.playMp3Folder(nextTrack);
   Serial.printf("Requested /mp3/%04u.mp3.\n", static_cast<unsigned int>(nextTrack));
   nextTrack = (nextTrack % trackCount) + 1;
-  Serial.printf("Next press: track %u (cycle length %u).\n",
+  Serial.printf("Next track: %u (cycle length %u).\n",
                 static_cast<unsigned int>(nextTrack), static_cast<unsigned int>(trackCount));
 }
 
@@ -76,6 +76,7 @@ void setup() {
   Serial.printf("Playback cycle: %u tracks, 1 through 5, then back to 1.\n",
                 static_cast<unsigned int>(trackCount));
   Serial.println("Use /mp3/0001.mp3 through /mp3/0005.mp3.");
+  playSound();
   Serial.println("Ready. Press GPIO27, move the SW-520D on GPIO26, or send p for the next track.");
   // Catch opening and closing: either resting orientation is supported.
   attachInterrupt(digitalPinToInterrupt(SHOCK_PIN), onShock, CHANGE);
