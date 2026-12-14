@@ -4,9 +4,17 @@
 
 **On startup, the sketch requests track 1 at volume 30 (maximum).** For a quieter first test, lower `player.volume(30)` before uploading. Each trigger requests the next track in the same sequence, wrapping from 5 to 1. Playback stops at the end of a track unless you trigger another one. A new request can interrupt a track already playing.
 
+## Assembly and power
+
+The BASKET circuit is soldered onto a PCB from a kit. A pack of **three AAA batteries** feeds an [adjustable DC–DC boost converter (Amazon France, ASIN B0H1R77JC6)](https://www.amazon.fr/dp/B0H1R77JC6?th=1) that powers the assembly.
+
+The product title lists a **2–24 V DC input**, a **5–28 V DC adjustable output** and overload protection. The converter’s output setting and the exact PCB power connections are unconfirmed.
+
+The wiring table specifies 5 V at the DFPlayer VCC pin. If the converter feeds that pin directly, verify its output is set to 5 V with a multimeter before connecting the PCB.
+
 ## Parts and wiring
 
-Use an ESP32 development board with UART2 and GPIOs 16, 17, 26 and 27 available. Check the pinout of your specific board. You'll also need a USB data cable, a DFPlayer Mini, a microSD card, a suitable speaker, a stable 5 V supply, jumper wires, a normally open momentary button and a bare two-terminal SW-520D tilt switch. You can leave both switches disconnected for a serial-only test.
+Use an ESP32 development board with UART2 and GPIOs 16, 17, 26 and 27 available. Check the pinout of your specific board. You'll also need a USB data cable, a DFPlayer Mini, a microSD card, a suitable speaker, a PCB kit, three AAA batteries and a matching holder, the boost converter described above, hookup wire, one series resistor (likely 1 kΩ), a normally open momentary button and a bare two-terminal SW-520D tilt switch. You can leave both switches disconnected for a serial-only test.
 
 Disconnect power before wiring. The numbers below are ESP32 GPIO numbers.
 
@@ -15,7 +23,7 @@ Disconnect power before wiring. The numbers below are ESP32 GPIO numbers.
 | DFPlayer VCC | 5 V supply |
 | DFPlayer GND | Supply ground and ESP32 GND |
 | DFPlayer TX | ESP32 GPIO16 (UART2 RX) |
-| DFPlayer RX | ESP32 GPIO17 (UART2 TX) |
+| DFPlayer RX | ESP32 GPIO17 (UART2 TX) through the series resistor (likely 1 kΩ) |
 | Speaker leads | DFPlayer SPK1 and SPK2, one lead each |
 | Push button | Between GPIO27 and GND |
 | Bare SW-520D | Between GPIO26 and GND |
@@ -25,6 +33,8 @@ Both switches use the ESP32's internal pull-ups. The button reads LOW when press
 See the [DFRobot module pinout and specifications](https://wiki.dfrobot.com/dfr0299/) for the speaker connections and card limits. DFRobot specifies a speaker under 3 W for direct connection.
 
 ## Pinouts
+
+Both diagrams label the same resistor `[R]`. Its estimated value is **1 kΩ**. Check the resistor markings to confirm. It sits in series between ESP32 GPIO17 and DFPlayer RX (pin 2). DFPlayer TX (pin 3) connects directly to GPIO16.
 
 ### ESP32 DevKitC V4 with a WROOM module (38 pins)
 
@@ -42,7 +52,7 @@ This is a reference layout because the sketch does not specify a board model. Vi
                 IO33   │               │   IO19
                 IO25   │               │   IO18
      SW-520D ── IO26   │               │   IO5
-      Button ── IO27   │               │   IO17 (TX2) ──► DFPlayer RX
+      Button ── IO27   │               │   IO17 (TX2) ──[R]──► DFPlayer RX
                 IO14   │               │   IO16 (RX2) ◄── DFPlayer TX
                 IO12   │               │   IO4
     Switches ── GND    │               │   IO0
@@ -62,7 +72,7 @@ Look at the metal microSD holder with the card opening facing down. Pin 1 is at 
 ```text
                       ┌─────────────────┐
          5 V ── 1 VCC │                 │ BUSY   16
- ESP32 IO17 ──► 2 RX  │                 │ USB−   15
+IO17 ─[R]─────► 2 RX  │                 │ USB−   15
  ESP32 IO16 ◄── 3 TX  │                 │ USB+   14
               4 DAC_R │                 │ ADKEY2 13
               5 DAC_L │                 │ ADKEY1 12
